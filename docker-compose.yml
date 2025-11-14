@@ -1,0 +1,60 @@
+services:
+  lowcast-backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: lowcast-backend-dev
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=development
+      - PORT=5000
+      - MONGODB_URL=${MONGODB_URL}
+      - JWT_SECRET=${JWT_SECRET}
+      - CORS_ORIGIN=http://localhost:3000
+      - HTTPS_KEY_PATH=
+      - HTTPS_CERT_PATH=
+    ports:
+      - "5000:5000"
+    volumes:
+      - .:/app
+      - /app/node_modules
+    depends_on:
+      mongodb:
+        condition: service_started
+    healthcheck:
+      test: ["CMD","node","-e","require('http').get('http://localhost:5000/health',r=>{if(r.statusCode!==200)throw new Error(r.statusCode)})"]
+      interval: 10s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
+    networks:
+      - lowcast-network
+
+  mongodb:
+    image: mongo:7.0
+    container_name: lowcast-mongodb-dev
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD}
+      MONGO_INITDB_DATABASE: lowcast
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb-data:/data/db
+    healthcheck:
+      test: echo 'db.runCommand("ping").ok' | mongosh localhost:27017/test --quiet
+      interval: 10s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
+    networks:
+      - lowcast-network
+
+networks:
+  lowcast-network:
+    driver: bridge
+
+volumes:
+  mongodb-data:
+    driver: local

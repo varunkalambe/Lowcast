@@ -1,0 +1,1631 @@
+
+
+--- File: server.js ---
+
+// ============================================
+// LOAD ENVIRONMENT VARIABLES
+// ============================================
+
+require('dotenv').config(); // Load .env file variables into process.env
+
+
+// ============================================
+// IMPORTS
+// ============================================
+
+const https = require('https');        // For HTTPS encrypted connections
+const http = require('http');          // Fallback for HTTP (unencrypted)
+const fs = require('fs');              // For reading certificate files
+const app = require('./src/app');      // Your Express app
+app.use((req, res, next) => {
+  console.log("INCOMING REQUEST:", req.method, req.url);
+  next();
+});
+
+const connectDB = require("./src/config/db"); // Database connection
+
+
+// ============================================
+// GET CONFIGURATION FROM ENVIRONMENT
+// ============================================
+
+const PORT = process.env.PORT || 5000;
+const NODE_ENV = process.env.NODE_ENV || 'development';
+
+
+// ============================================
+// INITIALIZE DATABASE CONNECTION
+// ============================================
+
+connectDB();
+
+
+// ============================================
+// HTTPS CONFIGURATION (PHASE 1.2)
+// ============================================
+
+// Only use HTTPS if certificates exist (for development)
+// In production with proper certificates, always use HTTPS
+let server;
+
+if (NODE_ENV === 'development' && process.env.HTTPS_KEY_PATH && process.env.HTTPS_CERT_PATH) {
+    // Development: Use self-signed certificates
+    try {
+        // Read private key file
+        const privateKey = fs.readFileSync(process.env.HTTPS_KEY_PATH, 'utf8');
+        // Read certificate file
+        const certificate = fs.readFileSync(process.env.HTTPS_CERT_PATH, 'utf8');
+        
+        // Bundle credentials
+        const credentials = {
+            key: privateKey,
+            cert: certificate
+        };
+        
+        // Create HTTPS server (encrypted)
+        server = https.createServer(credentials, app);
+        console.log('🔒 Using HTTPS with self-signed certificates');
+    } catch (error) {
+        // Fallback to HTTP if certificates not found
+        console.warn('⚠️ Certificate files not found, falling back to HTTP');
+        server = http.createServer(app);
+    }
+} else if (NODE_ENV === 'production') {
+    // Production should ALWAYS use HTTPS with real certificates
+    try {
+        const privateKey = fs.readFileSync(process.env.HTTPS_KEY_PATH, 'utf8');
+        const certificate = fs.readFileSync(process.env.HTTPS_CERT_PATH, 'utf8');
+        const credentials = { key: privateKey, cert: certificate };
+        server = https.createServer(credentials, app);
+        console.log('🔒 Using HTTPS with production certificates');
+    } catch (error) {
+        console.error('❌ Production mode requires valid SSL certificates');
+        process.exit(1);
+    }
+} else {
+    // Fallback HTTP for testing (not secure)
+    server = http.createServer(app);
+    console.log('⚠️ Running on HTTP (not secure)');
+}
+
+
+// ============================================
+// START SERVER
+// ============================================
+
+server.listen(PORT, () => {
+    console.log(`
+╔════════════════════════════════════════╗
+║  🚀 Server Started Successfully         ║
+║  ────────────────────────────────────  ║
+║  Protocol: ${server instanceof https.Server ? 'HTTPS' : 'HTTP'}
+║  Port: ${PORT}
+║  Environment: ${NODE_ENV}
+║  URL: ${server instanceof https.Server ? 'https' : 'http'}://localhost:${PORT}
+╚════════════════════════════════════════╝
+    `);
+});
+
+
+// ============================================
+// GRACEFUL SHUTDOWN
+// ============================================
+
+// Handle SIGTERM signal (process manager stop)
+process.on('SIGTERM', () => {
+    console.log('📢 SIGTERM received. Shutting down gracefully...');
+    server.close(() => {
+        console.log('🛑 Server closed');
+        process.exit(0);
+    });
+});
+
+// Handle SIGINT signal (Ctrl+C in terminal)
+process.on('SIGINT', () => {
+    console.log('\n📢 SIGINT received. Shutting down gracefully...');
+    server.close(() => {
+        console.log('🛑 Server closed');
+        process.exit(0);
+    });
+});
+
+
+// ============================================
+// ERROR HANDLERS
+// ============================================
+
+// Handles unhandled promise rejections
+process.on('unhandledRejection', (err) => {
+    console.error('❌ Unhandled Rejection:', err);
+    console.error(err.stack);
+    process.exit(1);
+});
+
+// Handles uncaught exceptions in runtime
+process.on('uncaughtException', (err) => {
+    console.error('❌ Uncaught Exception:', err);
+    console.error(err.stack);
+    process.exit(1);
+});
+
+// Handle exit event
+process.on('exit', (code) => {
+    console.log(`📌 Process exiting with code ${code}`);
+});
+
+
+--- File: src\app.js ---
+
+//imports
+const express = require('express'); //variable to initailize express server 
+const corsMiddleware = require("./middleware/cors");
+const helmetMiddleware = require("./middleware/helmet");
+const morgan = require('morgan'); //log the routes we visit
+const errorHandler = require("./middleware/errorHandler"); // Global Error Handler
+const mongoose = require('mongoose');
+const { User, StreamSession, ChatMessage, StripePayment, ViewerAccess } = require('./models');
+const authRoutes = require('./routes/authRoutes');
+const userRoutes = require('./routes/userRoutes');
+const streamRoutes = require('./routes/streamRoutes');
+
+
+const app = express(); //variable to refer express server
+
+//middleware
+
+app.use(helmetMiddleware);
+app.use(corsMiddleware);
+app.use(express.json({limit: '10mb'}));
+app.use(express.urlencoded({limit: '10mb', extended: true}));
+app.use(morgan('dev'));
+
+//routes
+
+app.use('/api/auth', authRoutes);
+app.use('/api/users', userRoutes);
+app.use('/api/streams', streamRoutes);
+
+app.post('/testpost', (req, res) => {
+    console.log("TEST BODY:", req.body);
+    res.json({msg: "received"});
+});
+
+app.get('/health', (req, res) =>{
+    res.status(200).json({
+        status: "OK", 
+        message: "server is healthy and running",
+        timestamp: new Date().toISOString(),
+        uptime: process.uptime()
+    });
+});
+
+app.get('/test', (req, res)=>{
+    res.send("The server is working");
+});
+
+// invalid route (404)
+app.use((req, res) => {
+  return res.status(404).json({
+    success: false,
+    error: "Route Not Found"
+  });
+});
+
+// global error handler
+app.use(errorHandler);
+
+module.exports = app;
+
+--- File: src\config\db.js ---
+
+const mongoose = require('mongoose');
+
+const connectDB = async () => {
+    const url = process.env.MONGODB_URL;
+    if(!url){
+        console.error("url is not set up in .env file");
+        process.exit(1);
+    }
+    try{
+        await mongoose.connect(url);
+        console.log("MongoDB connected");
+    } catch (err){
+        console.error("MongoDB connection failed");
+        console.error(err.message);
+        console.error(err.name);
+
+        process.exit(1);
+    }
+};
+
+module.exports = connectDB;
+
+--- File: src\controllers\authController.js ---
+
+const User = require('../models/User');           // User model
+const validator = require('validator');          // Email validation
+
+// ============================================
+// SIGNUP CONTROLLER
+// ============================================
+
+const signup = async (req, res, next) => {
+    console.log("REQ BODY:", req.body);
+    try {
+        // STEP A: EXTRACT DATA FROM REQUEST BODY
+        // req.body contains data sent from frontend
+        const { email, password, name, role } = req.body;
+        
+        // STEP B: VALIDATE INPUT
+        
+        // Check if all required fields provided
+        if (!email || !password || !name) {
+            return res.status(400).json({
+                success: false,
+                error: 'Please provide email, password, and name'
+            });
+        }
+        
+        // Validate email format using validator library
+        if (!validator.isEmail(email)) {
+            return res.status(400).json({
+                success: false,
+                error: 'Please provide a valid email'
+            });
+        }
+        
+        // Validate password length
+        if (password.length < 8) {
+            return res.status(400).json({
+                success: false,
+                error: 'Password must be at least 8 characters long'
+            });
+        }
+        
+        // Validate name length
+        if (name.length < 2 || name.length > 50) {
+            return res.status(400).json({
+                success: false,
+                error: 'Name must be between 2 and 50 characters'
+            });
+        }
+        
+        // Validate role (if provided)
+        if (role && !['broadcaster', 'viewer'].includes(role)) {
+            return res.status(400).json({
+                success: false,
+                error: 'Role must be either "broadcaster" or "viewer"'
+            });
+        }
+        
+        // STEP C: CHECK IF EMAIL ALREADY EXISTS
+        
+        // Query database for user with this email
+        // .findOne() returns first matching document or null
+        const existingUser = await User.findOne({ email: email.toLowerCase() });
+        
+        // If user found, email already in use
+        if (existingUser) {
+            return res.status(400).json({
+                success: false,
+                error: 'Email already in use'
+            });
+        }
+        
+        // STEP D: CREATE NEW USER
+        
+        // Create new User document
+        const newUser = new User({
+            email: email.toLowerCase(),  // Convert to lowercase
+            passwordHash: password,      // Plain password (will be hashed by pre-save hook)
+            name: name.trim(),           // Remove extra whitespace
+            role: role || 'viewer'       // Default to viewer if not provided
+            // isPremium, stripeCustomerId, etc. use default values
+        });
+        
+        // Save to database
+        // This triggers the pre-save hook which hashes the password
+        await newUser.save();
+        
+        // STEP E: GENERATE TOKENS
+        
+        // Call instance methods on the user document
+        const accessToken = newUser.generateAccessToken();
+        const refreshToken = newUser.generateRefreshToken();
+        
+        // STEP F: SEND RESPONSE
+        
+        // Send success response with user data and tokens
+        res.status(201).json({
+            success: true,
+            message: 'User created successfully',
+            user: {
+                id: newUser._id,
+                email: newUser.email,
+                name: newUser.name,
+                role: newUser.role,
+                isPremium: newUser.isPremium,
+                createdAt: newUser.createdAt
+            },
+            accessToken,   // 15-minute token
+            refreshToken   // 7-day token
+        });
+        
+    } catch (error) {
+        // If any error occurs, pass to error handler middleware
+        next(error);
+    }
+};
+
+// ============================================
+// LOGIN CONTROLLER
+// ============================================
+
+const login = async (req, res, next) => {
+    try {
+        // STEP A: EXTRACT CREDENTIALS FROM REQUEST
+        const { email, password } = req.body;
+        
+        // STEP B: VALIDATE INPUT
+        
+        // Check if both email and password provided
+        if (!email || !password) {
+            return res.status(400).json({
+                success: false,
+                error: 'Please provide email and password'
+            });
+        }
+        
+        // STEP C: FIND USER IN DATABASE
+        
+        // .findOne() finds user by email
+        // .select('+passwordHash') includes password field (normally excluded)
+        const user = await User.findOne({ email: email.toLowerCase() })
+                                .select('+passwordHash');
+        
+        // If user not found, send generic error
+        // Don't say "Email not found" - reveals which emails are registered
+        if (!user) {
+            return res.status(401).json({
+                success: false,
+                error: 'Email or password incorrect'
+            });
+        }
+        
+        // STEP D: VERIFY PASSWORD
+        
+        // Call comparePassword method on user document
+        // Compares plain password with hashed password
+        const isPasswordCorrect = await user.comparePassword(password);
+        
+        // If password doesn't match, send generic error
+        if (!isPasswordCorrect) {
+            return res.status(401).json({
+                success: false,
+                error: 'Email or password incorrect'
+            });
+        }
+        
+        // STEP E: GENERATE TOKENS
+        
+        const accessToken = user.generateAccessToken();
+        const refreshToken = user.generateRefreshToken();
+        
+        // STEP F: SEND RESPONSE
+        
+        res.status(200).json({
+            success: true,
+            message: 'Login successful',
+            user: {
+                id: user._id,
+                email: user.email,
+                name: user.name,
+                role: user.role,
+                isPremium: user.isPremium,
+                profilePicture: user.profilePicture,
+                bio: user.bio
+            },
+            accessToken,
+            refreshToken
+        });
+        
+    } catch (error) {
+        // Pass error to error handler middleware
+        next(error);
+    }
+};
+
+// ============================================
+// REFRESH TOKEN CONTROLLER
+// ============================================
+
+const refreshAccessToken = async (req, res, next) => {
+    try {
+        // STEP A: EXTRACT REFRESH TOKEN FROM REQUEST
+        const { refreshToken } = req.body;
+        
+        // Check if refresh token provided
+        if (!refreshToken) {
+            return res.status(401).json({
+                success: false,
+                error: 'Refresh token is required'
+            });
+        }
+        
+        // STEP B: VERIFY REFRESH TOKEN
+        let decoded;
+        try {
+            decoded = jwt.verify(refreshToken, process.env.JWT_SECRET);
+        } catch (error) {
+            // Token invalid, expired, or tampered
+            return res.status(401).json({
+                success: false,
+                error: 'Invalid or expired refresh token. Please login again.'
+            });
+        }
+        
+        // STEP C: CHECK IF TOKEN IS BLACKLISTED
+        // Get token blacklist from memory/Redis
+        const isBlacklisted = tokenBlacklist.has(refreshToken);
+        if (isBlacklisted) {
+            return res.status(401).json({
+                success: false,
+                error: 'Token has been revoked. Please login again.'
+            });
+        }
+        
+        // STEP D: FIND USER
+        const user = await User.findById(decoded.userId);
+        if (!user) {
+            return res.status(404).json({
+                success: false,
+                error: 'User not found'
+            });
+        }
+        
+        // STEP E: GENERATE NEW ACCESS TOKEN
+        const newAccessToken = user.generateAccessToken();
+        
+        // STEP F: SEND RESPONSE
+        res.status(200).json({
+            success: true,
+            message: 'Token refreshed successfully',
+            accessToken: newAccessToken
+        });
+        
+    } catch (error) {
+        next(error);
+    }
+};
+
+//blacklist Middleware
+
+const tokenBlacklist = new Set();
+
+// Run cleanup every 1 hour (3600000 ms)
+setInterval(() => {
+  // For example: remove expired tokens or log stats
+}, 3600000);
+
+
+const logout = (req, res, next) => {
+    try{
+    const {refreshToken} = req.body;
+
+    if(!refreshToken){
+        return res.status(400).json({
+            success: false,
+            error:'you need an refresh token to logout'
+        })
+    }
+
+    blacklistTokens = token.add(refreshToken),
+
+    res.status(200).json({
+        success: true,
+        message: 'The user was successfully logged out'
+    })
+
+} catch(err){
+    next(err);
+}
+};
+
+
+
+// ============================================
+// EXPORT CONTROLLERS
+// ============================================
+
+module.exports = {
+    signup,
+    login,
+    refreshAccessToken,
+    logout,
+    tokenBlacklist
+};
+
+
+--- File: src\controllers\streamController.js ---
+
+// ============================================
+// STREAM CONTROLLER (STUBS FOR PHASE 2)
+// ============================================
+
+const StreamSession = require('../models/StreamSession');
+const AppError = require('../utils/AppError');
+
+/**
+ * GET /api/streams
+ * Get all live streams
+ * Requires: Authentication
+ */
+const getAllLiveStreams = async (req, res, next) => {
+    try {
+        // Find all live streams
+        const streams = await StreamSession.find({ status: 'live' })
+            .populate('broadcasterId', 'name profilePicture')
+            .sort({ startedAt: -1 });
+        
+        res.status(200).json({
+            success: true,
+            count: streams.length,
+            streams
+        });
+        
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * GET /api/streams/:id
+ * Get specific stream by ID
+ * Requires: Authentication
+ */
+const getStreamById = async (req, res, next) => {
+    try {
+        const { id } = req.params;
+        
+        const stream = await StreamSession.findById(id)
+            .populate('broadcasterId', 'name profilePicture isPremium');
+        
+        if (!stream) {
+            throw new AppError(
+                'Stream not found',
+                404,
+                'STREAM_NOT_FOUND'
+            );
+        }
+        
+        res.status(200).json({
+            success: true,
+            stream
+        });
+        
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * POST /api/streams
+ * Create new stream session (stub - will implement in Phase 2)
+ * Requires: Authentication + Broadcaster role
+ */
+const createStream = async (req, res, next) => {
+    try {
+        const { title, description, premiumOnly } = req.body;
+        
+        // Validate title
+        if (!title || title.length < 3) {
+            throw new AppError(
+                'Stream title must be at least 3 characters',
+                400,
+                'INVALID_INPUT'
+            );
+        }
+        
+        // Create stream session
+        const newStream = new StreamSession({
+            broadcasterId: req.userId,
+            title: title.trim(),
+            description: description?.trim() || '',
+            premiumOnly: premiumOnly || false,
+            startedAt: new Date(),
+            status: 'live'
+        });
+        
+        await newStream.save();
+        
+        res.status(201).json({
+            success: true,
+            message: 'Stream session created',
+            stream: newStream
+        });
+        
+        // TODO Phase 2: Create Mediasoup router for this session
+        
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * PATCH /api/streams/:id/end
+ * End stream session
+ * Requires: Authentication + Must be stream owner
+ */
+const endStream = async (req, res, next) => {
+    try {
+        const { id } = req.params;
+        
+        const stream = await StreamSession.findById(id);
+        
+        if (!stream) {
+            throw new AppError(
+                'Stream not found',
+                404,
+                'STREAM_NOT_FOUND'
+            );
+        }
+        
+        // Check if user is the broadcaster
+        if (stream.broadcasterId.toString() !== req.userId.toString()) {
+            throw new AppError(
+                'You can only end your own streams',
+                403,
+                'FORBIDDEN'
+            );
+        }
+        
+        // Update stream status
+        stream.status = 'ended';
+        stream.endedAt = new Date();
+        await stream.save();
+        
+        res.status(200).json({
+            success: true,
+            message: 'Stream ended successfully',
+            stream
+        });
+        
+        // TODO Phase 2: Close Mediasoup router, notify viewers
+        
+    } catch (error) {
+        next(error);
+    }
+};
+
+module.exports = {
+    getAllLiveStreams,
+    getStreamById,
+    createStream,
+    endStream
+};
+
+
+--- File: src\controllers\userController.js ---
+
+// ============================================
+// USER PROFILE CONTROLLER
+// ============================================
+
+const User = require('../models/User');
+const AppError = require('../utils/AppError');
+
+/**
+ * GET /api/users/me
+ * Get current authenticated user's profile
+ * Requires: Authentication
+ */
+const getMyProfile = async (req, res, next) => {
+    try {
+        // req.user already populated by authenticate middleware
+        const user = req.user;
+        
+        res.status(200).json({
+            success: true,
+            user: {
+                id: user._id,
+                email: user.email,
+                name: user.name,
+                role: user.role,
+                isPremium: user.isPremium,
+                profilePicture: user.profilePicture,
+                bio: user.bio,
+                createdAt: user.createdAt
+            }
+        });
+        
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * PATCH /api/users/me
+ * Update current user's profile
+ * Requires: Authentication
+ */
+const updateMyProfile = async (req, res, next) => {
+    try {
+        const { name, bio, profilePicture } = req.body;
+        
+        // Validate inputs
+        if (name && (name.length < 2 || name.length > 50)) {
+            throw new AppError(
+                'Name must be between 2 and 50 characters',
+                400,
+                'INVALID_INPUT'
+            );
+        }
+        
+        if (bio && bio.length > 500) {
+            throw new AppError(
+                'Bio cannot exceed 500 characters',
+                400,
+                'INVALID_INPUT'
+            );
+        }
+        
+        // Update user
+        const updatedUser = await User.findByIdAndUpdate(
+            req.userId,
+            { 
+                ...(name && { name: name.trim() }),
+                ...(bio !== undefined && { bio: bio.trim() }),
+                ...(profilePicture && { profilePicture })
+            },
+            { new: true, runValidators: true }
+        );
+        
+        res.status(200).json({
+            success: true,
+            message: 'Profile updated successfully',
+            user: {
+                id: updatedUser._id,
+                email: updatedUser.email,
+                name: updatedUser.name,
+                role: updatedUser.role,
+                isPremium: updatedUser.isPremium,
+                profilePicture: updatedUser.profilePicture,
+                bio: updatedUser.bio
+            }
+        });
+        
+    } catch (error) {
+        next(error);
+    }
+};
+
+module.exports = {
+    getMyProfile,
+    updateMyProfile
+};
+
+
+--- File: src\middleware\auth.js ---
+
+// ============================================
+// AUTHENTICATION MIDDLEWARE
+// ============================================
+
+const jwt = require('jsonwebtoken');
+const User = require('../models/User');
+const AppError = require('../utils/AppError');
+
+/**
+ * Middleware to verify JWT token and authenticate user
+ * Attaches user object to req.user for use in route handlers
+ */
+const authenticate = async (req, res, next) => {
+    try {
+        // STEP A: EXTRACT TOKEN FROM HEADER
+        // Expected format: "Authorization: Bearer <token>"
+        const authHeader = req.headers.authorization;
+        
+        if (!authHeader || !authHeader.startsWith('Bearer ')) {
+            throw new AppError(
+                'No authentication token provided',
+                401,
+                'NO_TOKEN'
+            );
+        }
+        
+        // Extract token (remove "Bearer " prefix)
+        const token = authHeader.split(' ')[1];
+        
+        // STEP B: VERIFY TOKEN SIGNATURE AND EXPIRY
+        let decoded;
+        try {
+            decoded = jwt.verify(token, process.env.JWT_SECRET);
+        } catch (error) {
+            // Token expired, invalid signature, or malformed
+            if (error.name === 'TokenExpiredError') {
+                throw new AppError(
+                    'Token expired. Please refresh your token.',
+                    401,
+                    'TOKEN_EXPIRED'
+                );
+            }
+            throw new AppError(
+                'Invalid authentication token',
+                401,
+                'INVALID_TOKEN'
+            );
+        }
+        
+        // STEP C: FIND USER IN DATABASE
+        // decoded contains: { userId, email, role, isPremium }
+        const user = await User.findById(decoded.userId);
+        
+        if (!user) {
+            throw new AppError(
+                'User no longer exists',
+                401,
+                'USER_NOT_FOUND'
+            );
+        }
+        
+        // STEP D: ATTACH USER TO REQUEST OBJECT
+        // Now route handlers can access req.user
+        req.user = user;
+        req.userId = user._id;
+        
+        // STEP E: PROCEED TO NEXT MIDDLEWARE/ROUTE HANDLER
+        next();
+        
+    } catch (error) {
+        next(error);
+    }
+};
+
+module.exports = authenticate;
+
+
+--- File: src\middleware\cors.js ---
+
+const cors = require('cors');
+
+const corsOptions = {
+    origin: process.env.CORS_ORIGIN || 'https://localhost:3000',
+    methods: ['GET', 'POST','PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type' , 'Autherization'],
+    credential: true,
+    maxAge: 86400
+};
+
+module.exports = cors(corsOptions);
+
+--- File: src\middleware\errorHandler.js ---
+
+// Global error handling middleware
+const AppError = require('../utils/AppError');
+
+const errorHandler = (err, req, res, next) => {
+  console.error("🔥 Error caught by global handler:");
+  console.error(err);
+
+  // Handle operational errors (known, expected ones)
+  if (err.isOperational) {
+    return res.status(err.statusCode || 500).json({
+      success: false,
+      code: err.code || "INTERNAL_ERROR",
+      message: err.message || "Something went wrong",
+      details: err.details || null,
+      path: req.originalUrl,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  // Handle programming or unknown errors
+  return res.status(500).json({
+    success: false,
+    code: "UNEXPECTED_ERROR",
+    message: "Something went very wrong.",
+    path: req.originalUrl,
+    timestamp: new Date().toISOString(),
+  });
+};
+
+module.exports = errorHandler;
+
+
+--- File: src\middleware\helmet.js ---
+
+const helmet = require('helmet');
+
+const helmetConfig = helmet({
+    frameguard: {
+        action: 'deny'
+    },
+    noSniff: true,
+    hsts: {
+        maxAge: 63072000,  // 2 years - Best practice
+        includeSubDomains: true,
+        preload: true
+    },
+    referrerPolicy: {
+        policy: 'no-referrer'  // Don't send referrer information
+    },
+    permittedCrossDomainPolicies: false,
+    contentSecurityPolicy: {
+        directives: {
+      defaultSrc: ["'self'"],  // Only load resources from your own domain
+      scriptSrc: ["'self'", "'unsafe-inline'"],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      imgSrc: ["'self'", 'data:', 'https:'],
+      connectSrc: ["'self'", 'http://localhost:5000', 'https://localhost:5000', 'ws://localhost:5000', 'http://127.0.0.1:5000', 'https://127.0.0.1:5000']
+    }
+  }
+});
+// Export configured helmet middleware
+module.exports = helmetConfig;
+
+--- File: src\middleware\rbac.js ---
+
+const AppError = require("../utils/AppError");
+
+const requireRole = (...allowedRoles) => {
+    return (req, res, next) => {
+        if (!req.user) {
+            return next(new AppError(
+                'Authentication required',
+                401,
+                'NOT_AUTHENTICATED'
+            ));
+        }
+        
+        // Check if user's role is in allowed roles
+        if (!allowedRoles.includes(req.user.role)) {
+            return next(new AppError(
+                `Access denied. Required role: ${allowedRoles.join(' or ')}`,
+                403,
+                'FORBIDDEN',
+                { userRole: req.user.role, requiredRoles: allowedRoles }
+            ));
+        }
+        
+        // User has required role, proceed
+        next();
+    };
+};
+
+const requirePremium = (req, res, next) => {
+    if(!req.user){
+       return next(new AppError(
+            'The user is not authenticated',
+            401,
+            'USER_NOT_FOUND'
+       ));
+    }
+    if(!req.user.ispremium){
+        return next(new AppError(
+            'User does not has subscription',
+            401,
+            'USER_NOT_SUBSCRIBED'
+        )
+        )
+}
+}
+
+module.exports = {
+    requireRole,
+    requirePremium
+};
+
+--- File: src\models\ChatMessage.js ---
+
+// ============================================
+// CHAT MESSAGE SCHEMA & MODEL
+// ============================================
+
+const mongoose = require('mongoose');
+const Schema = mongoose.Schema;
+
+// ============================================
+// CHAT MESSAGE SCHEMA DEFINITION
+// ============================================
+
+const chatMessageSchema = new Schema(
+    {
+        // Reference to stream session (which stream)
+        streamSessionId: {
+            type: Schema.Types.ObjectId,
+            ref: 'StreamSession',
+            required: [true, 'Stream session ID is required']
+        },
+        
+        // Reference to user who sent message
+        userId: {
+            type: Schema.Types.ObjectId,
+            ref: 'User',
+            required: [true, 'User ID is required']
+        },
+        
+        // Message content
+        content: {
+            type: String,
+            required: [true, 'Message content is required'],
+            maxlength: [500, 'Message cannot exceed 500 characters']
+        }
+    },
+    {
+        timestamps: true  // createdAt, updatedAt (timestamp is the message send time)
+    }
+);
+
+// ============================================
+// INDEXES (For Performance Optimization)
+// ============================================
+
+// Find all messages in a specific stream
+chatMessageSchema.index({ streamSessionId: 1 });
+
+// Find all messages from a user
+chatMessageSchema.index({ userId: 1 });
+
+// Retrieve messages in order for specific stream (combined index)
+chatMessageSchema.index({ streamSessionId: 1, createdAt: 1 });
+
+// ============================================
+// CREATE & EXPORT MODEL
+// ============================================
+
+const ChatMessage = mongoose.model('ChatMessage', chatMessageSchema);
+module.exports = ChatMessage;
+
+
+--- File: src\models\index.js ---
+
+module.exports = {
+    User: require("./User"),
+    StreamSession: require("./StreamSession"),
+    ChatMessage: require("./ChatMessage"),
+    ViewerAccess: require("./ViewerAccess"),
+    StripePayment: require("./StripePayment"),
+}
+
+--- File: src\models\StreamSession.js ---
+
+// ============================================
+// STREAM SESSION SCHEMA & MODEL
+// ============================================
+
+const mongoose = require('mongoose');
+const Schema = mongoose.Schema;
+
+// ============================================
+// STREAM SESSION SCHEMA DEFINITION
+// ============================================
+
+const streamSessionSchema = new Schema(
+    {
+        // Reference to broadcaster (User ID)
+        broadcasterId: {
+            type: Schema.Types.ObjectId,
+            ref: 'User',
+            required: [true, 'Broadcaster ID is required']
+        },
+        
+        // Stream title
+        title: {
+            type: String,
+            required: [true, 'Stream title is required'],
+            minlength: [3, 'Title must be at least 3 characters'],
+            maxlength: [100, 'Title cannot exceed 100 characters']
+        },
+        
+        // Stream description
+        description: {
+            type: String,
+            maxlength: [500, 'Description cannot exceed 500 characters'],
+            default: ''
+        },
+        
+        // When stream started (live)
+        startedAt: {
+            type: Date,
+            required: [true, 'Start time is required']
+        },
+        
+        // When stream ended (null if still live)
+        endedAt: {
+            type: Date,
+            default: null
+        },
+        
+        // Stream status: "live" or "ended"
+        status: {
+            type: String,
+            enum: ['live', 'ended'],
+            default: 'live'
+        },
+        
+        // URL to recorded video (null until recording completes)
+        recordingUrl: {
+            type: String,
+            default: null
+        },
+        
+        // Total recording duration in seconds
+        recordingDuration: {
+            type: Number,
+            default: null
+        },
+        
+        // File size in bytes
+        recordingSize: {
+            type: Number,
+            default: null
+        },
+        
+        // Recording status: "processing", "completed", or "failed"
+        recordingStatus: {
+            type: String,
+            enum: ['processing', 'completed', 'failed'],
+            default: null
+        },
+        
+        // Peak or current viewer count
+        viewersCount: {
+            type: Number,
+            default: 0
+        },
+        
+        // Whether stream requires premium subscription
+        premiumOnly: {
+            type: Boolean,
+            default: false
+        },
+        
+        // Stream category/tags
+        tags: {
+            type: [String],
+            default: []
+        }
+    },
+    {
+        timestamps: true  // createdAt, updatedAt
+    }
+);
+
+// ============================================
+// INDEXES (For Performance Optimization)
+// ============================================
+
+// Find all streams by specific broadcaster
+streamSessionSchema.index({ broadcasterId: 1 });
+
+// Find all live streams quickly
+streamSessionSchema.index({ status: 1 });
+
+// Sort streams by date
+streamSessionSchema.index({ startedAt: -1 });
+
+// Find user's live streams (combined index)
+streamSessionSchema.index({ broadcasterId: 1, status: 1 });
+
+// ============================================
+// CREATE & EXPORT MODEL
+// ============================================
+
+const StreamSession = mongoose.model('StreamSession', streamSessionSchema);
+module.exports = StreamSession;
+
+
+--- File: src\models\StripePayment.js ---
+
+// ============================================
+// STRIPE PAYMENT SCHEMA & MODEL
+// ============================================
+
+const mongoose = require('mongoose');
+const Schema = mongoose.Schema;
+
+// ============================================
+// STRIPE PAYMENT SCHEMA DEFINITION
+// ============================================
+
+const stripePaymentSchema = new Schema(
+    {
+        // Reference to user who made payment
+        userId: {
+            type: Schema.Types.ObjectId,
+            ref: 'User',
+            required: [true, 'User ID is required']
+        },
+        
+        // Stripe's payment intent ID
+        stripePaymentIntentId: {
+            type: String,
+            required: [true, 'Stripe payment intent ID is required'],
+            unique: true
+        },
+        
+        // Amount in cents (499 = $4.99)
+        amount: {
+            type: Number,
+            required: [true, 'Amount is required'],
+            min: [0, 'Amount cannot be negative']
+        },
+        
+        // Currency (USD, EUR, etc.)
+        currency: {
+            type: String,
+            default: 'USD'
+        },
+        
+        // Payment status: "pending", "succeeded", or "failed"
+        status: {
+            type: String,
+            enum: ['pending', 'succeeded', 'failed'],
+            default: 'pending'
+        },
+        
+        // Subscription type
+        subscriptionType: {
+            type: String,
+            enum: ['monthly', 'yearly'],
+            required: true
+        },
+        
+        // Payment description
+        description: {
+            type: String,
+            default: ''
+        }
+    },
+    {
+        timestamps: true  // createdAt, updatedAt
+    }
+);
+
+// ============================================
+// INDEXES (For Performance Optimization)
+// ============================================
+
+// Find payment history for a user
+stripePaymentSchema.index({ userId: 1 });
+
+// Find all successful payments (for reporting)
+stripePaymentSchema.index({ status: 1 });
+
+// Find payments by date range
+stripePaymentSchema.index({ createdAt: -1 });
+
+// Combined: Find user's payments and sort
+stripePaymentSchema.index({ userId: 1, createdAt: -1 });
+
+// ============================================
+// CREATE & EXPORT MODEL
+// ============================================
+
+const StripePayment = mongoose.model('StripePayment', stripePaymentSchema);
+module.exports = StripePayment;
+
+
+--- File: src\models\User.js ---
+
+const mongoose = require('mongoose');
+const Schema = mongoose.Schema;
+const bcrypt = require("bcrypt");
+const jwt = require("jsonwebtoken");
+const validator = require("validator");
+const AppError = require('../utils/AppError');
+
+
+
+const userSchema = new Schema(
+    {
+        email: {
+            type: String,
+            required: [true, "Email is required"],
+            unique: true,
+            lowercase: true,
+            validate:{
+                validator: function(value){
+                    return validator.isEmail(value);
+                },
+                message: 'Please provide a valid Email'
+            }
+        },
+        passwordHash: {
+            type: String,
+            required: [true, "Password is required"],
+            minlength: [8, "Password should be atleast 8 character long"],
+            select: false
+        },
+        name: {
+            type: String,
+            required: [true, "Name is required"],
+            minlength: [2, "Enter a valid Name"],
+            maxlength: [50, "Name cannot exceed 50 characters"],
+            trim: true
+        },
+        role: {
+            type: String,
+            enum: ['broadcaster', 'viewer'],
+            default: "viewer"
+        },
+        isPremium: {
+            type: Boolean,
+            default: false
+        },
+        stripeCustomerId: {
+            type: String,
+            default: null
+        },
+        stripeSubscriptionId: {
+            type: String,
+            default: null
+        },
+        profilePicture: {
+            type: String,
+            default: null
+        },
+        bio: {
+            type: String,
+            maxlength: [500, "Bio cannot exceed 500 characters"],
+            default: ''
+        }
+    },
+    {
+        timestamps: true
+    }
+);
+
+
+// Password hashing - keep as is
+userSchema.pre('save', async function(next) {
+    if (!this.isModified('passwordHash')) {
+        return next();
+    }
+    
+    try {
+        const salt = await bcrypt.genSalt(10);
+        this.passwordHash = await bcrypt.hash(this.passwordHash, salt);
+        next();
+    } catch (error) {
+        // ✨ Use AppError here too
+        next(new AppError(
+            'Password hashing failed',
+            500,
+            'PASSWORD_HASH_ERROR',
+            { originalError: error.message }
+        ));
+    }
+});
+
+// ✨ Updated methods with AppError
+userSchema.methods.comparePassword = async function(candidatePassword) {
+    try {
+        const isMatch = await bcrypt.compare(candidatePassword, this.passwordHash);
+        return isMatch;
+    } catch (error) {
+        throw new AppError(
+            'Password comparison failed',
+            500,
+            'PASSWORD_COMPARISON_ERROR',
+            { originalError: error.message }
+        );
+    }
+};
+
+userSchema.methods.generateAccessToken = function() {
+    try {
+        return jwt.sign(
+            {
+                userId: this._id,
+                email: this.email,
+                role: this.role,
+                isPremium: this.isPremium
+            },
+            process.env.JWT_SECRET,
+            { expiresIn: '15m' }
+        );
+    } catch (error) {
+        throw new AppError(
+            'Access token generation failed',
+            500,
+            'TOKEN_GENERATION_ERROR',
+            { originalError: error.message }
+        );
+    }
+};
+
+userSchema.methods.generateRefreshToken = function() {
+    try {
+        return jwt.sign(
+            { userId: this._id },
+            process.env.JWT_SECRET,
+            { expiresIn: '7d' }
+        );
+    } catch (error) {
+        throw new AppError(
+            'Refresh token generation failed',
+            500,
+            'TOKEN_GENERATION_ERROR',
+            { originalError: error.message }
+        );
+    }
+};
+
+
+// Indexes
+userSchema.index({ email: 1 }, { unique: true });
+userSchema.index({ createdAt: -1 });
+userSchema.index({ isPremium: 1 });
+
+
+const User = mongoose.model("User", userSchema);
+module.exports = User;
+
+
+--- File: src\models\ViewerAccess.js ---
+
+// ============================================
+// VIEWER ACCESS SCHEMA & MODEL
+// ============================================
+
+const mongoose = require('mongoose');
+const Schema = mongoose.Schema;
+
+// ============================================
+// VIEWER ACCESS SCHEMA DEFINITION
+// ============================================
+
+const viewerAccessSchema = new Schema(
+    {
+        // Which stream viewer accessed
+        streamSessionId: {
+            type: Schema.Types.ObjectId,
+            ref: 'StreamSession',
+            required: [true, 'Stream session ID is required']
+        },
+        
+        // Which viewer
+        userId: {
+            type: Schema.Types.ObjectId,
+            ref: 'User',
+            required: [true, 'User ID is required']
+        },
+        
+        // Access type: "free" or "premium"
+        accessType: {
+            type: String,
+            enum: ['free', 'premium'],
+            default: 'free'
+        },
+        
+        // When viewer joined stream
+        joinedAt: {
+            type: Date,
+            required: [true, 'Join time is required']
+        },
+        
+        // When viewer left (null if still watching)
+        leftAt: {
+            type: Date,
+            default: null
+        },
+        
+        // How many seconds they watched
+        viewedDuration: {
+            type: Number,
+            default: 0
+        }
+    },
+    {
+        timestamps: true  // createdAt, updatedAt
+    }
+);
+
+// ============================================
+// INDEXES (For Performance Optimization)
+// ============================================
+
+// Find all viewers who watched a specific stream
+viewerAccessSchema.index({ streamSessionId: 1 });
+
+// Find all streams a user watched
+viewerAccessSchema.index({ userId: 1 });
+
+// Analytics: Find still-watching viewers
+viewerAccessSchema.index({ leftAt: 1 });
+
+// Combined: Find viewers in specific stream
+viewerAccessSchema.index({ streamSessionId: 1, joinedAt: 1 });
+
+// ============================================
+// CREATE & EXPORT MODEL
+// ============================================
+
+const ViewerAccess = mongoose.model('ViewerAccess', viewerAccessSchema);
+module.exports = ViewerAccess;
+
+
+--- File: src\routes\authRoutes.js ---
+
+const express = require('express');
+const { signup, login, refreshAccessToken, logout } = require('../controllers/authController');
+
+
+const router = express.Router();
+
+router.post('/signup', signup);
+
+router.post('/login', login);
+
+router.post('/refresh', refreshAccessToken);
+
+router.post('/logout', logout);
+
+module.exports = router;
+
+--- File: src\routes\streamRoutes.js ---
+
+const express = require('express');
+const router = express.Router();
+const authenticate = require('../middleware/auth');
+const { requireRole } = require('../middleware/rbac');
+const {
+    getAllLiveStreams,
+    getStreamById,
+    createStream,
+    endStream
+} = require('../controllers/streamController');
+
+// All stream routes require authentication
+router.use(authenticate);
+
+// GET /api/streams - All authenticated users
+router.get('/', getAllLiveStreams);
+
+// GET /api/streams/:id - All authenticated users
+router.get('/:id', getStreamById);
+
+// POST /api/streams - Broadcasters only
+router.post('/', requireRole('broadcaster'), createStream);
+
+// PATCH /api/streams/:id/end - Broadcasters only (ownership checked in controller)
+router.patch('/:id/end', requireRole('broadcaster'), endStream);
+
+module.exports = router;
+
+
+--- File: src\routes\userRoutes.js ---
+
+const express = require('express');
+const Router = express.Router();
+const authenticate = require("../middleware/auth");
+const { getMyProfile, updateMyProfile } = require('../controllers/userController');
+
+
+Router.use(authenticate);
+
+Router.get('/me', getMyProfile);
+Router.patch('/me', updateMyProfile);
+
+module.exports = Router
+
+--- File: src\utils\AppError.js ---
+
+class AppError extends Error{
+    constructor(message, statusCode, code, details = null) {
+
+        super(message);
+
+        this.statusCode = statusCode;
+        this.code = code || "Internal Error";
+        this.details = details;
+
+        this.isOperational = true;
+
+        Error.captureStackTrace(this, this.constructor);
+
+    }
+}
+
+module.exports = AppError;

@@ -1,0 +1,359 @@
+# Postman Collection Export (JSON Format)
+
+Copy and paste the content below into Postman:
+1. Go to Postman
+2. Click "Import" 
+3. Select "Raw text" tab
+4. Paste the entire content below
+5. Click "Import"
+
+This will create a collection with all API endpoints pre-configured for testing.
+
+```json
+{
+  "info": {
+    "name": "LowCast API",
+    "description": "LowCast - Live Streaming Platform API Collection",
+    "version": "1.0.0",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Authentication",
+      "item": [
+        {
+          "name": "Signup",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\\n  \"email\": \"user@example.com\",\\n  \"password\": \"SecurePassword123\",\\n  \"name\": \"John Doe\",\\n  \"role\": \"viewer\"\\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/auth/signup",
+              "host": ["{{baseUrl}}"],
+              "path": ["auth", "signup"]
+            }
+          }
+        },
+        {
+          "name": "Login",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\\n  \"email\": \"user@example.com\",\\n  \"password\": \"SecurePassword123\"\\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "Refresh Token",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\\n  \"refreshToken\": \"{{refreshToken}}\"\\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/auth/refresh",
+              "host": ["{{baseUrl}}"],
+              "path": ["auth", "refresh"]
+            }
+          }
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\\n  \"refreshToken\": \"{{refreshToken}}\"\\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/auth/logout",
+              "host": ["{{baseUrl}}"],
+              "path": ["auth", "logout"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "User",
+      "item": [
+        {
+          "name": "Get My Profile",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users/me",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", "me"]
+            }
+          }
+        },
+        {
+          "name": "Update My Profile",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\\n  \"name\": \"Jane Doe\",\\n  \"bio\": \"Updated bio\",\\n  \"profilePicture\": \"https://example.com/pic.jpg\"\\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users/me",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", "me"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Streams",
+      "item": [
+        {
+          "name": "Get All Live Streams",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/streams",
+              "host": ["{{baseUrl}}"],
+              "path": ["streams"]
+            }
+          }
+        },
+        {
+          "name": "Get Stream by ID",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/streams/{{streamId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["streams", "{{streamId}}"]
+            }
+          }
+        },
+        {
+          "name": "Create Stream",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\\n  \"title\": \"My Gaming Stream\",\\n  \"description\": \"Playing the latest games\",\\n  \"premiumOnly\": false\\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/streams",
+              "host": ["{{baseUrl}}"],
+              "path": ["streams"]
+            }
+          }
+        },
+        {
+          "name": "End Stream",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/streams/{{streamId}}/end",
+              "host": ["{{baseUrl}}"],
+              "path": ["streams", "{{streamId}}", "end"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Health Check",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/../health",
+          "host": ["{{baseUrl}}"],
+          "path": ["health"]
+        }
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:5000/api",
+      "type": "string"
+    },
+    {
+      "key": "accessToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "refreshToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "streamId",
+      "value": "",
+      "type": "string"
+    }
+  ]
+}
+```
+
+## How to Use This Collection
+
+### Step 1: Set Variables
+After importing, update the collection variables:
+1. Go to Collection → Variables
+2. Set `baseUrl` to your server URL
+3. Leave `accessToken`, `refreshToken`, `streamId` empty (will be populated automatically)
+
+### Step 2: Test Signup
+1. Click "Authentication" → "Signup"
+2. Update email/password in body
+3. Click "Send"
+4. Copy the `accessToken` and `refreshToken` from response
+
+### Step 3: Set Auth Tokens
+1. Go back to Collection → Variables
+2. Paste `accessToken` value
+3. Paste `refreshToken` value
+4. Click "Save"
+
+### Step 4: Test Other Endpoints
+Now you can test other endpoints - they'll use the stored token automatically!
+
+## Testing Workflow
+
+### Complete Test Flow:
+
+```
+1. Signup
+   ↓
+2. Login (to get new tokens)
+   ↓
+3. Get My Profile
+   ↓
+4. Update My Profile
+   ↓
+5. Create Stream
+   ↓
+6. Get All Streams
+   ↓
+7. Get Stream by ID
+   ↓
+8. End Stream
+   ↓
+9. Refresh Token
+   ↓
+10. Logout
+```
+
+## Tips for Testing
+
+- **Save responses**: Each test stores data in collection variables
+- **Use different emails**: Create new users to avoid "email already in use" errors
+- **Test error cases**: Try endpoints with wrong data to see error handling
+- **Check timestamps**: All responses include createdAt/updatedAt
+- **Monitor status codes**: 201 = created, 200 = success, 400 = bad request, 401 = unauthorized, 403 = forbidden, 404 = not found
+
+## Environment Setup (Optional)
+
+To use different environments (dev/prod), create separate environments:
+
+1. Click "Environments" in Postman
+2. Click "Create new"
+3. Name it "Development"
+4. Set variables:
+   - baseUrl: http://localhost:5000/api
+   - accessToken: (will be populated)
+   - refreshToken: (will be populated)
+5. Create another "Production" environment with production URL
+6. Switch between them for testing
+```
+
